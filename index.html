@@ -256,16 +256,30 @@ function marketBeta(days) {
   const a=moments(x), b=moments(y);
   return a.sd>0 ? x.reduce((s,v,i)=>s+(v-a.mean)*(y[i]-b.mean),0)/((x.length-1)*a.sd**2) : null;
 }
+// Keep the verified interval when the newest NAVs precede their benchmarks.
+function benchmarkDays(days, available) {
+  return days.slice(0, days.findLastIndex(available)+1);
+}
+function marketDays(days) {
+  return benchmarkDays(days, row=>row.ret!=null && row.rf!=null && row.spy!=null);
+}
+function coverageNote(end, selectedEnd) {
+  return end && end<selectedEnd ? " Benchmark data through "+day(end)+"." : "";
+}
 function metrics(rows) {
   const days = rows.slice(1), n = days.length, a = rows[0], b = rows.at(-1);
-  const rf = n && days.every(p => p.rf != null)
-    ? days.reduce((wealth, p) => wealth * (1 + p.rf), 1) - 1 : null;
+  const treasury = benchmarkDays(days, row=>row.rf!=null);
+  const market = marketDays(days);
+  const rfThrough = treasury.at(-1)?.date;
+  const betaThrough = market.at(-1)?.date;
+  const rf = treasury.length && treasury.every(p => p.rf != null)
+    ? treasury.reduce((wealth, p) => wealth * (1 + p.rf), 1) - 1 : null;
   if (!n || rows.some(p => p.nav == null)) {
-    return {n, rf, dd: rows.map(p => !n && p.nav != null ? 0 : null)};
+    return {n, rf, rfThrough, betaThrough, dd: rows.map(p => !n && p.nav != null ? 0 : null)};
   }
   const span = (Date.parse(b.date) - Date.parse(a.date)) / DAY;
   const daily = moments(days.map(p => p.ret));
-  const excess = days.every(p => p.rf != null) ? moments(days.map(p => p.ret - p.rf)) : {};
+  const excess = treasury.every(p => p.ret != null && p.rf != null) ? moments(treasury.map(p => p.ret - p.rf)) : {};
   let peak = a, low = 0, hiDate = a.date, loDate = a.date;
   const dd = rows.map(p => {
     if (p.nav > peak.nav) peak = p;
@@ -273,11 +287,11 @@ function metrics(rows) {
     if (decline < low) { low = decline; hiDate = peak.date; loDate = p.date; }
     return decline;
   });
-  return {n, total: b.nav / a.nav - 1, rf, dd, low, hiDate, loDate,
+  return {n, total: b.nav / a.nav - 1, rf, rfThrough, betaThrough, dd, low, hiDate, loDate,
     cagr: span >= 365 ? (b.nav / a.nav) ** (365.2425 / span) - 1 : null,
     vol: n >= 21 ? daily.sd * Math.sqrt(252) : null,
-    sharpe: n >= 21 && excess.sd > 0 ? excess.mean / excess.sd * Math.sqrt(252) : null,
-    beta: marketBeta(days), hit: days.filter(p => p.ret > 0).length / n,
+    sharpe: treasury.length >= 21 && excess.sd > 0 ? excess.mean / excess.sd * Math.sqrt(252) : null,
+    beta: marketBeta(market), hit: days.filter(p => p.ret > 0).length / n,
     best: days.reduce((best, p) => p.ret > best.ret ? p : best),
     worst: days.reduce((worst, p) => p.ret < worst.ret ? p : worst)
   };
@@ -615,10 +629,10 @@ function renderStats(){
   const entries=[
     ["CAGR",pct(m.cagr,true),"Compound annual growth of funded NAV over at least one year. Includes cash interest and financing, before trading costs."],
     ["Annualized volatility",pct(m.vol),"Daily funded returns, annualized over 252 sessions."],
-    ["Sharpe ratio",number(m.sharpe),"Mean daily funded excess return divided by its daily standard deviation, annualized using 252 sessions."],
-    ["Risk-free return",pct(m.rf,true),"One-month US Treasury benchmark, accrued over the period."],
+    ["Sharpe ratio",number(m.sharpe),"Mean daily funded excess return divided by its daily standard deviation, annualized using 252 sessions." + coverageNote(m.rfThrough, b.date)],
+    ["Risk-free return",pct(m.rf,true),"One-month US Treasury benchmark, accrued over the covered period." + coverageNote(m.rfThrough, b.date)],
     ["Maximum drawdown",pct(m.low),m.low<0?period(m.hiDate,m.loDate):"Relative to the highest close in the selection."],
-    ["Market beta vs. SPY",number(m.beta,3),"Daily funded excess-return regression, minimum 21 matched returns."],
+    ["Market beta vs. SPY",number(m.beta,3),"Daily funded excess-return regression, minimum 21 matched returns." + coverageNote(m.betaThrough, b.date)],
     ["Positive sessions",pct(m.hit),"Share of daily funded returns above zero."],
     ["Best session",pct(m.best?.ret,true),m.best?day(m.best.date):"Two consecutive closes required."],
     ["Worst session",pct(m.worst?.ret,true),m.worst?day(m.worst.date):"Two consecutive closes required."],
@@ -628,7 +642,7 @@ function renderStats(){
 }
 function renderBook(){
   el("holding-date").textContent="Closing holdings · "+day(data.date);
-  const days=series.slice(-252);
+  const days=marketDays(series).slice(-252);
   const beta=days.length===252 ? marketBeta(days) : null;
   const out=[["Gross leverage",number(data.long-data.short,3)+"×"],["Net exposure",pct(data.long+data.short,true)],
     ["Long exposure",pct(data.long)],["Short exposure",pct(data.short)],["Market beta",number(beta,3)]];
@@ -654,6 +668,8 @@ function renderSelection(){
   el("chart-period").textContent = includesSimulation
     ? label+" · "+(rows.at(-1).date <= data.anchor ? "Simulated history" : "Includes simulated history through "+day(data.anchor))
     : label;
+  if (rows.at(-1).date > data.date)
+    el("chart-period").textContent += " · Returns after "+day(data.date)+" include a retrospective rebalance.";
   el("stats-period").textContent="Funded returns · "+stats.n.toLocaleString("en-US")+" daily intervals · "+label;
   const incomplete=rows.some(p=>p.nav==null);
   el("funded-range").hidden=!(incomplete && fundedWindow);
@@ -965,7 +981,8 @@ function rbPlots() {
     ["beta","rb-beta","rb-beta-ref","Full-history beta",value=>number(value,3)],
   ]) {
     const reference=rbCached.reference[metric];
-    el(ref).textContent=label+" "+format(reference);
+    const through=rbCached.reference[metric==="beta"?"betaThrough":"rfThrough"];
+    el(ref).textContent=label+" "+format(reference)+coverageNote(through,series.at(-1).date);
     rbChart(id,rbVisible.map(({date,s,l})=>({date,values:[s[metric],l[metric]]})),
       {labels:["12m","36m"],format,reference,empty:"No complete trailing window for the selected dates."},rbCursor);
   }
