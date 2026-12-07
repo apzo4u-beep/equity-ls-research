@@ -152,7 +152,9 @@ footer{margin-top:auto}
 <section class="wrap nav-section" data-page="performance" aria-labelledby="chart-title">
 <div class="figure"><div class="chart-heading"><div><h2 id="chart-title">NAV</h2><div class="meta" id="chart-period"></div></div><div class="switch" role="group" aria-label="NAV axis scale"><button type="button" data-scale="linear" aria-pressed="false">Linear</button><button type="button" data-scale="log" aria-pressed="true">Log</button></div></div>
 <dl class="highlights performance-highlights"><div><dt>CAGR</dt><dd id="key-cagr"></dd></div><div><dt>Annualized volatility</dt><dd id="key-vol"></dd></div><div><dt>Maximum drawdown</dt><dd id="key-dd"></dd></div><div><dt>Sharpe vs. T-bills</dt><dd id="key-sharpe"></dd></div></dl>
-<div class="chart-actions"><button type="button" id="export">Export NAV <small>CSV</small></button><div class="chart-frequency"><label for="frequency">Chart frequency</label><select id="frequency"><option value="daily">Daily closes</option><option value="monthly">Month-end closes</option></select></div></div><div class="plot"><canvas id="chart" tabindex="0" aria-label="Portfolio chart. Use arrow keys to inspect closing values."></canvas></div><div class="chart-footer" style="justify-content:flex-end"><span id="readout"></span></div></div>
+<div class="chart-actions"><button type="button" id="export">Export NAV <small>CSV</small></button><div class="chart-frequency"><label for="frequency">Chart frequency</label><select id="frequency"><option value="daily">Daily closes</option><option value="monthly">Month-end closes</option></select></div></div>
+<time class="sr" id="live-paper-start" datetime="2025-04-01">Apr 2025 · Live paper trading began</time>
+<div class="plot"><canvas id="chart" tabindex="0" aria-label="Portfolio chart. Use arrow keys to inspect closing values." aria-describedby="live-paper-start"></canvas></div><div class="chart-footer" style="justify-content:flex-end"><span id="readout"></span></div></div>
 </section>
 <section class="wrap analysis" data-page="performance" hidden><div class="table-title"><h2>Period statistics</h2><p class="meta" id="stats-period" aria-live="polite"></p></div>
 <button id="funded-range" class="subbutton" type="button" hidden>Available funded history</button>
@@ -674,6 +676,8 @@ function renderSelection(){
 let chartPoints = [];
 let frequency = "daily";
 const axisDate = new Intl.DateTimeFormat("en-GB", { month: "short", year: "2-digit", timeZone: "UTC" });
+const livePaperStart = el("live-paper-start");
+const livePaperTime = Date.parse(livePaperStart.dateTime);
 
 function sampledRows() {
   const selected = rows.map(row => ({date: row.date, time: Date.parse(row.date), value: row.nav}));
@@ -703,7 +707,8 @@ function draw() {
   const top = height * 53 / 300, bottom = height * (1 - 33 / 300);
   const times = chartPoints.map(p => p.time);
   const span = times.at(-1) - times[0];
-  const x = i => span ? left + (times[i] - times[0]) / span * (right - left) : (left + right) / 2;
+  const xAtTime = time => span ? left + (time - times[0]) / span * (right - left) : (left + right) / 2;
+  const x = i => xAtTime(times[i]);
   chartBounds = {left, right, times};
   const values = chartPoints.map(p => p.value).filter(Number.isFinite);
   if (!values.length) {
@@ -734,6 +739,20 @@ function draw() {
     const label = span > 110 * DAY ? axisDate.format(times[i]) : day(chartPoints[i].date).split(" ").slice(0, 2).join(" ");
     ctx.fillText(label, x(i), bottom + 17);
   });
+  if (times[0] <= livePaperTime && livePaperTime <= times.at(-1)) {
+    const markerX = xAtTime(livePaperTime);
+    ctx.save();
+    ctx.strokeStyle = ctx.fillStyle = "#795428";
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath(); ctx.moveTo(markerX, top); ctx.lineTo(markerX, bottom); ctx.stroke();
+    ctx.font = "600 12px system-ui"; ctx.textAlign = "left"; ctx.textBaseline = "bottom";
+    const label = livePaperStart.textContent;
+    const labelWidth = ctx.measureText(label).width;
+    const labelX = markerX + 5 + labelWidth <= right ? markerX + 5 : markerX - 5 - labelWidth;
+    ctx.fillText(label, Math.max(left, labelX), top - 4, right - left);
+    ctx.restore();
+  }
   const fill = ctx.createLinearGradient(0, top, 0, bottom);
   fill.addColorStop(0, "rgba(154,181,139,.20)"); fill.addColorStop(1, "rgba(212,223,199,.03)");
   const runs = [];
