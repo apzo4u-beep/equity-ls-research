@@ -151,7 +151,7 @@ footer{margin-top:auto}
 </div></section>
 <section class="wrap nav-section" data-page="performance" aria-labelledby="chart-title">
 <div class="figure"><div class="chart-heading"><div><h2 id="chart-title">NAV</h2><div class="meta" id="chart-period"></div></div><div class="switch" role="group" aria-label="NAV axis scale"><button type="button" data-scale="linear" aria-pressed="false">Linear</button><button type="button" data-scale="log" aria-pressed="true">Log</button></div></div>
-<dl class="highlights performance-highlights"><div><dt>CAGR</dt><dd id="key-cagr"></dd></div><div><dt>Annualized volatility</dt><dd id="key-vol"></dd></div><div><dt>Maximum drawdown</dt><dd id="key-dd"></dd></div><div><dt>Sharpe vs. T-bills</dt><dd id="key-sharpe"></dd></div></dl>
+<dl class="highlights performance-highlights"><div><dt>CAGR</dt><dd id="key-cagr"></dd></div><div><dt>Annualized volatility</dt><dd id="key-vol"></dd></div><div><dt>Maximum drawdown</dt><dd id="key-dd"></dd></div><div><dt title="CAGR divided by annualized realized volatility. Sharpe uses excess returns over Treasury bills.">Risk-adjusted return (Sharpe)</dt><dd id="key-sharpe"></dd></div></dl>
 <div class="chart-actions"><button type="button" id="export">Export NAV <small>CSV</small></button><div class="chart-frequency"><label for="frequency">Chart frequency</label><select id="frequency"><option value="daily">Daily closes</option><option value="monthly">Month-end closes</option></select></div></div>
 <time class="sr" id="live-paper-start" datetime="2025-04-01">Apr 2025 · Live paper trading began</time>
 <div class="plot"><canvas id="chart" tabindex="0" aria-label="Portfolio chart. Use arrow keys to inspect closing values." aria-describedby="live-paper-start"></canvas></div><div class="chart-footer" style="justify-content:flex-end"><span id="readout"></span></div></div>
@@ -420,6 +420,8 @@ const series = data.series.map(([date, , funded, , rf, spy, ff], i, source) => {
     ret: funded != null && prior != null ? Number(funded) / Number(prior) - 1 : null};
 });
 const el=id=>document.getElementById(id);
+const riskAdjusted=m=>m.cagr!=null && m.vol>0 ? m.cagr/m.vol : null;
+const riskPair=m=>number(riskAdjusted(m))+" ("+number(m.sharpe)+")";
 const number=(x,d=2)=>x==null?"—":Number(x).toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});
 const signed=(v,d=2)=>(v>0?"+":"")+number(v,d);
 const pct=(v,plus=false)=>v==null?"—":(plus?signed(100*v):number(100*v))+"%";
@@ -626,7 +628,7 @@ function renderStats(){
   const entries=[
     ["CAGR",pct(m.cagr,true),"Compound annual growth of funded NAV over at least one year. Includes cash interest and financing, before trading costs."],
     ["Annualized volatility",pct(m.vol),"Daily funded returns, annualized over 252 sessions."],
-    ["Sharpe ratio",number(m.sharpe),"Mean daily funded excess return divided by its daily standard deviation, annualized using 252 sessions." + coverageNote(m.rfThrough, b.date)],
+    ["Risk-adjusted return (Sharpe)",riskPair(m),"CAGR divided by annualized realized volatility. In parentheses, the annualized Sharpe ratio uses daily returns in excess of Treasury bills." + coverageNote(m.rfThrough, b.date)],
     ["Risk-free return",pct(m.rf,true),"One-month US Treasury benchmark, accrued over the covered period." + coverageNote(m.rfThrough, b.date)],
     ["Maximum drawdown",pct(m.low),m.low<0?period(m.hiDate,m.loDate):"Relative to the highest close in the selection."],
     ["Market beta vs. SPY",number(m.beta,3),"Daily funded excess-return regression, minimum 21 matched returns." + coverageNote(m.betaThrough, b.date)],
@@ -670,7 +672,7 @@ function renderSelection(){
   el("key-cagr").textContent=pct(stats.cagr,true);
   el("key-vol").textContent=pct(stats.vol);
   el("key-dd").textContent=pct(stats.low);
-  el("key-sharpe").textContent=number(stats.sharpe);
+  el("key-sharpe").textContent=riskPair(stats);
   renderStats();renderFactors();refreshChart();renderRollingStatistics();renderFrontier();
 }
 let chartPoints = [];
